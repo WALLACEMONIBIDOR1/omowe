@@ -6,13 +6,13 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
 from agent.llm import LLMError
 from agent.pipeline import TERMINAL_STATUSES, Pipeline
@@ -23,15 +23,18 @@ from app.schemas import (
     MANUAL_OVERRIDE_FIELDS,
     ApplicantProfile,
     ChatMessage,
+    EmailVerifyConfirmRequest,
     FundingType,
     JobCreateRequest,
     ProfilerTurnRequest,
     RescoreRequest,
     WorkspaceCreateRequest,
     WorkspaceProgramPatch,
+    WorkspaceSettingsPatch,
 )
 from db.models import ScrapeJobRow
 from db.repository import Repository, make_engine
+from exports import calendar_ics, digest, spreadsheet
 from ml.ranker import RankerError
 from ml.service import MLService, MLServiceError
 
@@ -61,6 +64,18 @@ def _job_dict(job: ScrapeJobRow) -> dict[str, Any]:
         "trace_log": list(job.trace_log_json or []),
         "created_at": job.created_at,
         "updated_at": job.updated_at,
+    }
+
+
+def _workspace_settings(workspace: Any, settings: Settings) -> dict[str, Any]:
+    return {
+        "workspace_id": workspace.id,
+        "owner_email": workspace.owner_email,
+        "email_verified": bool(workspace.email_verified),
+        "digest_freq": workspace.digest_freq,
+        "last_digest_sent_at": workspace.last_digest_sent_at,
+        "email_configured": settings.email_configured(),
+        "google_sheets_configured": settings.google_sheets_configured(),
     }
 
 
@@ -116,6 +131,7 @@ def create_app(
     pipeline: Pipeline | None = None,
     settings: Settings | None = None,
     ml_service: MLService | None = None,
+    send_email: Callable[[str, str, str], None] | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     repo = repo or Repository(make_engine(settings.database_url))
@@ -123,6 +139,7 @@ def create_app(
     profiler = profiler or ProfilerAgent()
     ml_service = ml_service or MLService(repo, settings=settings)
     pipeline = pipeline or Pipeline(repo, settings=settings, ml_service=ml_service)
+    mailer: Callable[[str, str, str], None] = send_email or digest.send_html_email
     tasks: set[asyncio.Task[Any]] = set()
 
     @asynccontextmanager
@@ -133,7 +150,7 @@ def create_app(
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    app = FastAPI(title=settings.app_name, version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title=settings.app_name, version="0.3.0", lifespan=lifespan)
     app.state.repo = repo
     app.state.profiler = profiler
     app.state.pipeline = pipeline
@@ -165,8 +182,7 @@ def create_app(
         profile = ApplicantProfile.model_validate(row.structured_json or {}) if row else None
         history = list(row.raw_chat_history or []) if row else []
         return {
-            "workspace_id": workspace.id,
-            "owner_email": workspace.owner_email,
+            **_workspace_settings(workspace, settings),
             "profile": profile.model_dump(mode="json") if profile else None,
             "history": history,
             "missing_fields": compute_missing_fields(profile) if profile else None,
@@ -367,6 +383,172 @@ def create_app(
     def ml_confidence(workspace_id: str) -> dict[str, Any]:
         workspace_or_404(workspace_id)
         return ml_service.rescore_confidence(workspace_id)
+
+    # ── Exports: .xlsx / .csv / .ics and optional Google Sheets ─────
+
+    @app.get("/api/workspaces/{workspace_id}/export.xlsx")
+    def export_xlsx(workspace_id: str) -> Response:
+        workspace_or_404(workspace_id)
+        content = spreadsheet.export_workspace_xlsx(repo, workspace_id)
+        filename = f"omowe-{workspace_id[:8]}-programs.xlsx"
+        return Response(
+            content=content,
+            media_type=(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ),
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.get("/api/workspaces/{workspace_id}/export.csv")
+    def export_csv(workspace_id: str) -> Response:
+        workspace_or_404(workspace_id)
+        content = spreadsheet.export_workspace_csv(repo, workspace_id)
+        filename = f"omowe-{workspace_id[:8]}-programs.csv"
+        return Response(
+            content=content.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.get("/api/workspaces/{workspace_id}/export.ics")
+    def export_ics(workspace_id: str, program_id: str | None = None) -> Response:
+        workspace_or_404(workspace_id)
+        if program_id is not None and repo.get_effective_program(workspace_id, program_id) is None:
+            raise HTTPException(
+                status_code=404, detail="Program is not part of this workspace"
+            )
+        content = calendar_ics.export_workspace_ics(
+            repo, workspace_id, program_id=program_id
+        )
+        filename = (
+            f"omowe-{workspace_id[:8]}-{program_id[:8]}.ics"
+            if program_id
+            else f"omowe-{workspace_id[:8]}-shortlist.ics"
+        )
+        return Response(
+            content=content.encode("utf-8"),
+            media_type="text/calendar; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    @app.post("/api/workspaces/{workspace_id}/export/google-sheets")
+    def sync_google_sheets(workspace_id: str) -> dict[str, Any]:
+        workspace_or_404(workspace_id)
+        if not settings.google_sheets_configured():
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Google Sheets sync is not configured. Set "
+                    "GOOGLE_SERVICE_ACCOUNT_FILE and GOOGLE_SHEETS_ID, or use the "
+                    ".xlsx download instead."
+                ),
+            )
+        try:
+            return spreadsheet.sync_workspace_to_google_sheets(
+                repo, workspace_id, settings=settings
+            )
+        except spreadsheet.SpreadsheetError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    # ── Workspace settings, digest preview and email verification ────
+
+    @app.patch("/api/workspaces/{workspace_id}")
+    def patch_workspace(
+        workspace_id: str, payload: WorkspaceSettingsPatch
+    ) -> dict[str, Any]:
+        workspace_or_404(workspace_id)
+        workspace = repo.update_workspace_settings(
+            workspace_id, digest_freq=payload.digest_freq.value
+        )
+        return _workspace_settings(workspace, settings)
+
+    @app.get("/api/workspaces/{workspace_id}/digest/preview")
+    def digest_preview(workspace_id: str) -> dict[str, Any]:
+        workspace = workspace_or_404(workspace_id)
+        content = digest.build_workspace_digest(repo, workspace)
+        return {
+            "workspace_id": workspace_id,
+            "subject": content.subject,
+            "html": content.html,
+            "counts": content.counts,
+            "digest_freq": content.digest_freq,
+            "due": content.due,
+            "generated_at": content.generated_at,
+            "email_verified": bool(workspace.email_verified),
+            "email_configured": settings.email_configured(),
+        }
+
+    @app.post("/api/workspaces/{workspace_id}/email/verify/request")
+    def request_email_verification(workspace_id: str) -> dict[str, Any]:
+        workspace = workspace_or_404(workspace_id)
+        if not settings.email_configured():
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Gmail SMTP is not configured. Set EMAIL_FROM, SMTP_USER and "
+                    "SMTP_PASSWORD."
+                ),
+            )
+        token = digest.generate_verification_token()
+        expires_at = datetime.now(UTC) + timedelta(
+            minutes=settings.email_verification_minutes
+        )
+        repo.set_email_verification(workspace.id, token, expires_at)
+        try:
+            digest.send_verification_email(
+                workspace.owner_email,
+                token,
+                settings=settings,
+                expires_minutes=settings.email_verification_minutes,
+                sender=mailer,
+            )
+        except digest.DigestError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {
+            "sent": True,
+            "to": workspace.owner_email,
+            "expires_at": expires_at.isoformat(),
+            "expires_minutes": settings.email_verification_minutes,
+        }
+
+    @app.post("/api/workspaces/{workspace_id}/email/verify/confirm")
+    def confirm_email_verification(
+        workspace_id: str, payload: EmailVerifyConfirmRequest
+    ) -> dict[str, Any]:
+        workspace_or_404(workspace_id)
+        if not repo.verify_email(workspace_id, payload.token):
+            raise HTTPException(
+                status_code=400, detail="Invalid or expired verification code"
+            )
+        workspace = workspace_or_404(workspace_id)
+        return _workspace_settings(workspace, settings)
+
+    @app.post("/api/workspaces/{workspace_id}/digest/test")
+    def send_test_digest(workspace_id: str) -> dict[str, Any]:
+        workspace = workspace_or_404(workspace_id)
+        if not workspace.email_verified:
+            raise HTTPException(
+                status_code=409,
+                detail="Verify your email before sending digests.",
+            )
+        if not settings.email_configured():
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Gmail SMTP is not configured. Set EMAIL_FROM, SMTP_USER and "
+                    "SMTP_PASSWORD."
+                ),
+            )
+        try:
+            content = digest.send_test_digest(repo, workspace, sender=mailer)
+        except digest.DigestError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {
+            "sent": True,
+            "to": workspace.owner_email,
+            "subject": content.subject,
+            "counts": content.counts,
+        }
 
     return app
 

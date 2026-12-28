@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
 from app.config import get_settings
 
@@ -109,6 +110,17 @@ def api_request(
     return response.json()
 
 
+def api_get_bytes(path: str, timeout: float = 120.0) -> tuple[bytes, str]:
+    try:
+        with httpx.Client(base_url=API_BASE, timeout=timeout) as client:
+            response = client.get(path)
+    except httpx.HTTPError as exc:
+        raise ApiError(f"Cannot reach the backend at {API_BASE}: {exc}") from exc
+    if response.status_code >= 400:
+        raise ApiError(_detail(response))
+    return response.content, response.headers.get("content-type", "")
+
+
 def _text(value: Any) -> str:
     if value is None:
         return ""
@@ -175,6 +187,11 @@ def _init_state() -> None:
         "ml_eval": None,
         "weights": dict(DEFAULT_WEIGHTS),
         "feedback_alpha": 0.2,
+        "email_verified": False,
+        "digest_freq": "weekly",
+        "last_digest_sent_at": None,
+        "email_configured": False,
+        "google_sheets_configured": False,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -190,6 +207,33 @@ def _load_workspace(workspace_id: str) -> None:
     st.session_state.missing_fields = data.get("missing_fields") or []
     st.session_state.ml_summary = None
     st.session_state.ml_eval = None
+    _store_workspace_meta(data)
+
+
+def _store_workspace_meta(data: dict[str, Any]) -> None:
+    for key in (
+        "email_verified",
+        "digest_freq",
+        "last_digest_sent_at",
+        "email_configured",
+        "google_sheets_configured",
+    ):
+        if key in data:
+            st.session_state[key] = data[key]
+
+
+def _refresh_workspace_meta() -> None:
+    workspace_id = st.session_state.workspace_id
+    if not workspace_id:
+        return
+    try:
+        data = api_request("GET", f"/api/workspaces/{workspace_id}")
+    except ApiError as exc:
+        st.warning(f"Workspace settings unavailable: {exc}")
+        return
+    _store_workspace_meta(data)
+    if data.get("owner_email"):
+        st.session_state.owner_email = data["owner_email"]
 
 
 def _refresh_programs() -> None:
@@ -769,6 +813,210 @@ def render_evaluation() -> None:
             st.error(str(exc))
 
 
+def render_exports() -> None:
+    st.subheader("Exports & Digest")
+    workspace_id = st.session_state.workspace_id
+    if not workspace_id:
+        st.info("Open a workspace to export files and manage digests.")
+        return
+    _refresh_workspace_meta()
+    if not st.session_state.programs:
+        try:
+            _refresh_programs()
+        except ApiError as exc:
+            st.warning(f"Programs unavailable: {exc}")
+    programs: list[dict[str, Any]] = st.session_state.programs
+
+    # ── Downloads (no OAuth needed) ─────────────────────────────────
+    st.markdown("**Downloads**")
+    st.caption(
+        ".xlsx has four tabs (Programs, Deadlines & Risk, Essay & Docs Checklist, Change Log). "
+        ".csv is the Programs table. .ics events carry reminders at 30, 14 and 3 days before."
+    )
+    download_cols = st.columns(3)
+    with download_cols[0]:
+        try:
+            xlsx_bytes, _ = api_get_bytes(f"/api/workspaces/{workspace_id}/export.xlsx")
+            st.download_button(
+                "Download .xlsx",
+                data=xlsx_bytes,
+                file_name=f"omowe-{workspace_id[:8]}-programs.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+                key="download_xlsx",
+            )
+        except ApiError as exc:
+            st.error(f".xlsx export failed: {exc}")
+    with download_cols[1]:
+        try:
+            csv_bytes, _ = api_get_bytes(f"/api/workspaces/{workspace_id}/export.csv")
+            st.download_button(
+                "Download .csv",
+                data=csv_bytes,
+                file_name=f"omowe-{workspace_id[:8]}-programs.csv",
+                mime="text/csv",
+                use_container_width=True,
+                key="download_csv",
+            )
+        except ApiError as exc:
+            st.error(f".csv export failed: {exc}")
+    with download_cols[2]:
+        ics_choices: list[tuple[str, str | None]] = [("All shortlisted programs", None)]
+        for program in programs:
+            ics_choices.append(
+                (
+                    f"{program.get('institution') or '—'} — "
+                    f"{program.get('program_name') or '—'}",
+                    str(program.get("program_id")),
+                )
+            )
+        scope_index = st.selectbox(
+            "Calendar scope",
+            range(len(ics_choices)),
+            format_func=lambda index: ics_choices[int(index)][0],
+            key="ics_scope",
+        )
+        chosen_label, chosen_program_id = ics_choices[int(scope_index)]
+        ics_path = f"/api/workspaces/{workspace_id}/export.ics"
+        if chosen_program_id is not None:
+            ics_path += f"?program_id={chosen_program_id}"
+        try:
+            ics_bytes, _ = api_get_bytes(ics_path)
+            suffix = chosen_program_id[:8] if chosen_program_id else "shortlist"
+            st.download_button(
+                "Download .ics",
+                data=ics_bytes,
+                file_name=f"omowe-{workspace_id[:8]}-{suffix}.ics",
+                mime="text/calendar",
+                use_container_width=True,
+                key="download_ics",
+            )
+            st.caption(f"Scope: {chosen_label}")
+        except ApiError as exc:
+            st.error(f".ics export failed: {exc}")
+
+    # ── Optional Google Sheets sync ─────────────────────────────────
+    st.divider()
+    st.markdown("**Optional Google Sheets sync**")
+    st.caption(
+        "Only needed for a live Google Sheet. The download buttons above need no Google login."
+    )
+    google_ready = bool(st.session_state.get("google_sheets_configured"))
+    sync_google = st.toggle(
+        "Enable Google Sheets sync",
+        value=False,
+        key="google_sync_toggle",
+        disabled=not google_ready,
+    )
+    if not google_ready:
+        st.info(
+            "Google Sheets sync is off on the backend. Set GOOGLE_SERVICE_ACCOUNT_FILE and "
+            "GOOGLE_SHEETS_ID in .env to turn it on."
+        )
+    elif sync_google and st.button("Sync workspace to Google Sheets", key="google_sync_button"):
+        try:
+            result = api_request(
+                "POST", f"/api/workspaces/{workspace_id}/export/google-sheets"
+            )
+            st.success(
+                f"Synced {result.get('rows', 0)} row(s) to tabs: "
+                + ", ".join(result.get("tabs") or [])
+            )
+        except ApiError as exc:
+            st.error(str(exc))
+
+    # ── Digest frequency and email verification ────────────────────
+    st.divider()
+    st.markdown("**Email digest**")
+    owner_email = str(st.session_state.owner_email or "")
+    verified = bool(st.session_state.get("email_verified"))
+    st.caption(f"Recipient: {owner_email} — " + ("verified" if verified else "not verified"))
+    freq_options = ["daily", "bidaily", "weekly"]
+    current_freq = str(st.session_state.get("digest_freq") or "weekly")
+    freq_index = freq_options.index(current_freq) if current_freq in freq_options else 2
+    chosen_freq = st.selectbox(
+        "Digest frequency", freq_options, index=freq_index, key="digest_freq_select"
+    )
+    if st.button("Save digest frequency", key="save_digest_freq"):
+        try:
+            meta = api_request(
+                "PATCH", f"/api/workspaces/{workspace_id}", {"digest_freq": chosen_freq}
+            )
+            _store_workspace_meta(meta)
+            st.toast(f"Digest frequency set to {chosen_freq}.")
+            st.rerun()
+        except ApiError as exc:
+            st.error(str(exc))
+
+    if not st.session_state.get("email_configured"):
+        st.warning(
+            "Gmail SMTP is not configured on the backend. Set EMAIL_FROM, SMTP_USER and "
+            "SMTP_PASSWORD in .env to send verification and digest emails."
+        )
+    if verified:
+        st.success("Email verified. Scheduled and test digests can be sent.")
+    else:
+        st.info(
+            "Verify your email before digests are sent. "
+            "Scheduled jobs skip unverified workspaces."
+        )
+        if st.button(
+            "Send verification code",
+            key="send_verify_code",
+            disabled=not st.session_state.get("email_configured"),
+        ):
+            try:
+                result = api_request(
+                    "POST", f"/api/workspaces/{workspace_id}/email/verify/request"
+                )
+                st.toast(f"Verification code sent to {result.get('to')}.")
+            except ApiError as exc:
+                st.error(str(exc))
+        code = st.text_input("Verification code", key="verify_code_input")
+        if st.button(
+            "Verify email",
+            key="confirm_verify_code",
+            disabled=not code.strip(),
+        ):
+            try:
+                meta = api_request(
+                    "POST",
+                    f"/api/workspaces/{workspace_id}/email/verify/confirm",
+                    {"token": code.strip()},
+                )
+                _store_workspace_meta(meta)
+                st.toast("Email verified.")
+                st.rerun()
+            except ApiError as exc:
+                st.error(str(exc))
+
+    # ── Live digest preview and test send ──────────────────────────
+    st.markdown("**Digest preview**")
+    try:
+        preview = api_request("GET", f"/api/workspaces/{workspace_id}/digest/preview")
+        st.markdown(f"**Subject:** {preview.get('subject', '')}")
+        st.caption(
+            f"Frequency: {preview.get('digest_freq')} | Due now: {preview.get('due')} "
+            f"| Generated: {preview.get('generated_at')}"
+        )
+        components.html(str(preview.get("html", "")), height=900, scrolling=True)
+    except ApiError as exc:
+        st.error(f"Digest preview failed: {exc}")
+    can_send = verified and bool(st.session_state.get("email_configured"))
+    if st.button(
+        "Send Test Digest Now",
+        key="send_test_digest",
+        disabled=not can_send,
+    ):
+        try:
+            result = api_request("POST", f"/api/workspaces/{workspace_id}/digest/test")
+            st.toast(f"Test digest sent to {result.get('to')}.")
+        except ApiError as exc:
+            st.error(str(exc))
+    if not verified:
+        st.caption("Verify your email to enable the test send button.")
+
+
 def main() -> None:
     st.set_page_config(page_title="Omowe", layout="wide")
     _init_state()
@@ -787,7 +1035,9 @@ def main() -> None:
         except ApiError as exc:
             st.error(str(exc))
 
-    workspace_tab, risk_tab, eval_tab = st.tabs(["Workspace", "Deadline Risk", "ML Evaluation"])
+    workspace_tab, risk_tab, eval_tab, exports_tab = st.tabs(
+        ["Workspace", "Deadline Risk", "ML Evaluation", "Exports & Digest"]
+    )
     with workspace_tab:
         chat_col, sheet_col = st.columns([2, 3])
         with chat_col:
@@ -799,6 +1049,8 @@ def main() -> None:
         render_risk()
     with eval_tab:
         render_evaluation()
+    with exports_tab:
+        render_exports()
 
 
 if __name__ == "__main__":

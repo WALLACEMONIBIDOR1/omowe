@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hmac
 import json
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import Engine, create_engine, select
+from sqlalchemy import Engine, create_engine, inspect, select
 from sqlalchemy.orm import sessionmaker
 
 from app.schemas import (
@@ -62,6 +63,15 @@ def _serialize(value: Any) -> str | None:
     return str(value)
 
 
+def _aware(value: datetime | None) -> datetime | None:
+    """Treat naive datetimes (for example from SQLite) as UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 class Repository:
     """Single entry point for database reads and writes.
 
@@ -76,6 +86,32 @@ class Repository:
 
     def init_db(self) -> None:
         Base.metadata.create_all(self.engine)
+        self._ensure_workspace_columns()
+
+    def _ensure_workspace_columns(self) -> None:
+        """Add Slice 4 workspace columns to databases created before them."""
+        inspector = inspect(self.engine)
+        if "workspaces" not in inspector.get_table_names():
+            return
+        existing = {column["name"] for column in inspector.get_columns("workspaces")}
+        statements: list[str] = []
+        if "email_verification_token" not in existing:
+            statements.append(
+                "ALTER TABLE workspaces ADD COLUMN email_verification_token VARCHAR(128)"
+            )
+        if "email_verification_expires_at" not in existing:
+            expires_type = (
+                "TIMESTAMP WITH TIME ZONE"
+                if self.engine.dialect.name == "postgresql"
+                else "DATETIME"
+            )
+            statements.append(
+                f"ALTER TABLE workspaces ADD COLUMN email_verification_expires_at {expires_type}"
+            )
+        if statements:
+            with self.engine.begin() as connection:
+                for statement in statements:
+                    connection.exec_driver_sql(statement)
 
     # ── Workspaces & profiles ────────────────────────────────────────
 
@@ -94,6 +130,66 @@ class Repository:
     def get_workspace(self, workspace_id: str) -> Workspace | None:
         with self._session_factory() as session:
             return session.get(Workspace, workspace_id)
+
+    def list_workspaces(self) -> list[Workspace]:
+        with self._session_factory() as session:
+            return list(session.scalars(select(Workspace).order_by(Workspace.created_at)))
+
+    def update_workspace_settings(
+        self, workspace_id: str, *, digest_freq: str | None = None
+    ) -> Workspace:
+        with self._session_factory.begin() as session:
+            workspace = session.get(Workspace, workspace_id)
+            if workspace is None:
+                raise LookupError(f"Workspace {workspace_id} not found")
+            if digest_freq is not None:
+                workspace.digest_freq = digest_freq
+            session.flush()
+            session.refresh(workspace)
+            return workspace
+
+    def set_email_verification(
+        self, workspace_id: str, token: str, expires_at: datetime
+    ) -> Workspace:
+        with self._session_factory.begin() as session:
+            workspace = session.get(Workspace, workspace_id)
+            if workspace is None:
+                raise LookupError(f"Workspace {workspace_id} not found")
+            workspace.email_verification_token = token
+            workspace.email_verification_expires_at = expires_at
+            session.flush()
+            session.refresh(workspace)
+            return workspace
+
+    def verify_email(
+        self, workspace_id: str, token: str, *, now: datetime | None = None
+    ) -> bool:
+        """Mark the owner email verified when the token matches and has not expired."""
+        now = _aware(now or datetime.now(UTC))
+        with self._session_factory.begin() as session:
+            workspace = session.get(Workspace, workspace_id)
+            if workspace is None or not workspace.email_verification_token:
+                return False
+            expires_at = _aware(workspace.email_verification_expires_at)
+            if expires_at is None or expires_at <= now:
+                return False
+            if not hmac.compare_digest(workspace.email_verification_token, token.strip()):
+                return False
+            workspace.email_verified = True
+            workspace.email_verification_token = None
+            workspace.email_verification_expires_at = None
+            session.flush()
+            return True
+
+    def mark_digest_sent(self, workspace_id: str, sent_at: datetime) -> Workspace:
+        with self._session_factory.begin() as session:
+            workspace = session.get(Workspace, workspace_id)
+            if workspace is None:
+                raise LookupError(f"Workspace {workspace_id} not found")
+            workspace.last_digest_sent_at = sent_at
+            session.flush()
+            session.refresh(workspace)
+            return workspace
 
     def upsert_profile(
         self,
@@ -212,6 +308,24 @@ class Repository:
                 )
                 for e in events
             ]
+
+    def list_all_programs(self) -> list[Program]:
+        with self._session_factory() as session:
+            return list(session.scalars(select(Program).order_by(Program.institution)))
+
+    def list_tracked_programs(
+        self, workspace_id: str | None = None, limit: int | None = None
+    ) -> list[Program]:
+        """Program rows to re-check; optionally only those linked to one workspace."""
+        with self._session_factory() as session:
+            statement = select(Program).order_by(Program.institution, Program.program_name)
+            if workspace_id is not None:
+                statement = statement.join(
+                    WorkspaceProgram, WorkspaceProgram.program_id == Program.id
+                ).where(WorkspaceProgram.workspace_id == workspace_id)
+            if limit is not None:
+                statement = statement.limit(limit)
+            return list(session.scalars(statement))
 
     def get_program_by_url(self, canonical_url: str) -> Program | None:
         with self._session_factory() as session:
@@ -445,6 +559,37 @@ class Repository:
                     .order_by(ChangeEventRow.detected_at)
                 )
             )
+
+    def list_workspace_change_events(
+        self, workspace_id: str, *, since: datetime | None = None
+    ) -> list[dict[str, Any]]:
+        """Change events for programs linked to a workspace, newest first."""
+        since_aware = _aware(since)
+        with self._session_factory() as session:
+            rows = session.execute(
+                select(ChangeEventRow, Program)
+                .join(Program, Program.id == ChangeEventRow.program_id)
+                .join(WorkspaceProgram, WorkspaceProgram.program_id == Program.id)
+                .where(WorkspaceProgram.workspace_id == workspace_id)
+                .order_by(ChangeEventRow.detected_at.desc())
+            ).all()
+        events: list[dict[str, Any]] = []
+        for event, program in rows:
+            detected = _aware(event.detected_at)
+            if since_aware is not None and (detected is None or detected < since_aware):
+                continue
+            events.append(
+                {
+                    "program_id": event.program_id,
+                    "institution": program.institution,
+                    "program_name": program.program_name,
+                    "field_changed": event.field_changed,
+                    "old_value": event.old_value,
+                    "new_value": event.new_value,
+                    "detected_at": detected.isoformat() if detected else None,
+                }
+            )
+        return events
 
     # ── Scrape jobs ──────────────────────────────────────────────────
 

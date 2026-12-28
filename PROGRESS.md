@@ -1,6 +1,6 @@
 PROGRESS.md — Omowe Build Tracker
 
-Current Status: Slice 3 Complete (All 4 ML Modules, Evaluation Notebook & ML UI Wiring)
+Current Status: Slice 4 Complete (Change Detection, Exports, Gmail Digests & Scheduled Automation)
 
 Build Slices Checklist
 
@@ -48,15 +48,15 @@ Slice 3 — All 4 ML Modules & Evaluation Notebook (can parallelize ML modules o
 
 Slice 4 — Change Detection, Exports, Email Digests & Deployment
 
-[ ] Build agent/differ.py (normalized snapshot hashing and change_events diff logging when deadlines, cycle status, funding, or requirements change)
+[x] Build agent/differ.py (normalized snapshot hashing and change_events diff logging when deadlines, cycle status, funding, or requirements change)
 
-[ ] Build exports/spreadsheet.py (multi-tab .xlsx — Programs, Deadlines & Risk, Essay & Docs Checklist, Change Log — plus .csv and optional Google Sheets sync)
+[x] Build exports/spreadsheet.py (multi-tab .xlsx — Programs, Deadlines & Risk, Essay & Docs Checklist, Change Log — plus .csv and optional Google Sheets sync)
 
-[ ] Build exports/calendar_ics.py (.ics generator for Admission, Funding, Priority, and Recommended Start dates with 30-day, 14-day, and 3-day VALARM triggers)
+[x] Build exports/calendar_ics.py (.ics generator for Admission, Funding, Priority, and Recommended Start dates with 30-day, 14-day, and 3-day VALARM triggers)
 
-[ ] Build exports/digest.py (in-app HTML digest preview + email verification flow + Gmail SMTP sender supporting daily / bi-daily / weekly frequencies and lead-time filters)
+[x] Build exports/digest.py (in-app HTML digest preview + email verification flow + Gmail SMTP sender supporting daily / bi-daily / weekly frequencies and lead-time filters)
 
-[ ] Implement scripts/run_change_monitor.py, scripts/run_scheduled_digest.py, and .github/workflows/scheduler.yml
+[x] Implement scripts/run_change_monitor.py, scripts/run_scheduled_digest.py, and .github/workflows/scheduler.yml
 
 [ ] Final verification: run real deep scrapes for personal profiles, test incognito accessibility, confirm .xlsx/.ics downloads and digest preview, and prepare Festivity with Data submission copy & test instructions
 
@@ -231,13 +231,62 @@ Slice 3 Verification Results (run 2026-12-28, worktree slice-3-ml-modules-plan, 
 - ruff check .: All checks passed
 - pytest -q: 59 passed
 
+Slice 4 Completed Files
+
+agent/
+- agent/differ.py — normalize_snapshot, snapshot_hash (SHA-256 over normalized tracked fields), diff_snapshots, RecheckResult, recheck_programs (async; optional dry_run, dry-run lists pending URLs; per-URL errors returned as failed/no_record; repo.upsert_program logs change_events; manual overrides and user_status untouched)
+
+exports/
+- exports/__init__.py — package marker
+- exports/spreadsheet.py — build_workbook (four tabs: Programs, Deadlines & Risk, Essay & Docs Checklist, Change Log; styled headers, frozen header, autofilter, ISO date format, bottleneck weeks table in Deadlines & Risk), build_csv (Programs columns), export_workspace_xlsx, export_workspace_csv, sync_to_google_sheets / sync_workspace_to_google_sheets (optional gspread, lazy import, raises SpreadsheetError when not configured)
+- exports/calendar_ics.py — build_ics / export_workspace_ics (RFC 5545 VCALENDAR; all-day VEVENT per admission/funding/priority/recommended start date; UID per program+kind; 3 VALARM DISPLAY alarms at -P30D, -P14D, -P3D; default shortlist filter; single program_id overrides status filter)
+- exports/digest.py — render_digest_html / build_workspace_digest (HTML-escaped digest with days remaining, priority deadlines, bottleneck weeks, risk tiers, high-risk programs, recent change_events); digest_due (24h/48h/168h); generate_verification_token; build_message/send_message via smtplib SMTP + STARTTLS + login using get_settings(); send_html_email; send_verification_email; send_test_digest (verified workspaces only; does not move last_digest_sent_at)
+
+scripts/ & workflow
+- scripts/run_scheduled_digest.py — run_scheduled(repo, now, dry_run, settings, sender, workspace_id) respects email_verified and daily/bidaily/weekly; marks last_digest_sent_at after real send; CLI --dry-run/--db/--workspace-id/--now
+- scripts/run_change_monitor.py — re-checks tracked URLs with Scraper + extractor and logs change_events; CLI --dry-run/--db/--workspace-id/--limit
+- .github/workflows/scheduler.yml — daily cron 07:00 UTC + workflow_dispatch; runs change monitor then scheduled digest; secrets from GitHub Secrets (DATABASE_URL, EMAIL_FROM, SMTP_USER, SMTP_PASSWORD)
+
+config / db / docs
+- app/config.py — email_configured(), google_sheets_configured(), smtp_timeout_seconds, email_verification_minutes, google_service_account_file, google_sheets_id; status_summary includes google_sheets_configured
+- app/schemas.py — WorkspaceSettingsPatch, EmailVerifyConfirmRequest
+- db/models.py — workspaces.email_verification_token, workspaces.email_verification_expires_at
+- db/repository.py — init_db adds missing verification columns on existing DBs; list_workspaces, update_workspace_settings, set_email_verification, verify_email (constant-time token check + expiry), mark_digest_sent, list_all_programs, list_tracked_programs, list_workspace_change_events
+- requirements.txt — openpyxl, icalendar, gspread (optional sync)
+- .env.example — Gmail SMTP (STARTTLS 587) and optional Google Sheets settings
+- tests/test_differ.py, tests/test_exports.py, tests/test_digest.py — 19 new tests
+
+Slice 4 API Additions
+- GET /api/workspaces/{id} now also returns email_verified, digest_freq, last_digest_sent_at, email_configured, google_sheets_configured
+- PATCH /api/workspaces/{id} {digest_freq: daily|bidaily|weekly} -> workspace settings; unknown fields or value -> 422
+- GET /api/workspaces/{id}/export.xlsx -> attachment .xlsx (4 tabs)
+- GET /api/workspaces/{id}/export.csv -> attachment .csv
+- GET /api/workspaces/{id}/export.ics?program_id= -> attachment .ics (shortlist by default; single row ignores status; unknown program_id -> 404)
+- POST /api/workspaces/{id}/export/google-sheets -> 503 when not configured, 502 on API failure
+- GET /api/workspaces/{id}/digest/preview -> {subject, html, counts, digest_freq, due, generated_at, email_verified, email_configured}
+- POST /api/workspaces/{id}/email/verify/request -> sends code to owner_email via Gmail SMTP; 503 if SMTP not configured, 502 on send failure
+- POST /api/workspaces/{id}/email/verify/confirm {token} -> 200 settings; 400 invalid/expired; 422 short token
+- POST /api/workspaces/{id}/digest/test -> 409 unverified, 503 SMTP not configured, 200 {sent, to, subject, counts}
+- create_app accepts send_email callable (tests inject fake sender)
+- Streamlit: new Exports & Digest tab with .xlsx/.csv/.ics download buttons (shortlist or single row), optional Google Sheets sync toggle, digest frequency selector, email verification request/confirm, live digest preview, Send Test Digest Now button
+
+Slice 4 Verification Results (run 2026-12-28, worktree slice-4-export-digest-and-automation-plan, .venv Python 3.13.5)
+- Worktree started behind main with conflict markers; fast-forward merged to main (8f9d5d1) so Slice 3 files are present and markers are gone
+- Dependencies added to venv: openpyxl 3.1.5, icalendar 7.3.3, gspread
+- ruff check .: All checks passed
+- pytest -q: 78 passed (59 existing + 19 new)
+- Real DB copy (~/omowe/omowe.db, workspace 5f9e884a, 11 programs): xlsx 14,124 bytes with tabs [Programs (12 rows), Deadlines & Risk (25 rows), Essay & Docs Checklist (14 rows), Change Log (1 row)]; csv 4,761 bytes (12 rows, 21 cols); all-status ICS 22 events / 66 VALARM alarms covering Admission, Funding, Priority, Recommended start; shortlist-only ICS is empty because real workspace rows are all 'maybe'
+- Digest preview from real workspace: subject 'Omowe digest: 1 deadline(s) in the next 30 days · 1 bottleneck week(s)', counts programs_included 11, upcoming 11, next 30 days 1, priority 1, bottleneck weeks 1, risk Low 9 / Moderate 2, changes 0; all sections present
+- Uvicorn 127.0.0.1:8000: /health 200; export.xlsx 200 (14,124 bytes), export.csv 200 (4,761 bytes), export.ics 200 (shortlist empty for this workspace), digest/preview 200
+- Dry runs: run_change_monitor --dry-run -> 11 tracked URLs pending; run_scheduled_digest --dry-run -> 1 workspace skipped_unverified (email verification gate works)
+- Streamlit 127.0.0.1:8501 HTTP 200; AppTest against live backend opened real workspace: tabs Workspace / Deadline Risk / ML Evaluation / Exports & Digest, download buttons .xlsx/.csv/.ics present, digest subject rendered, 0 exceptions, 0 errors (not visually reviewed in a browser)
+- Gmail SMTP verified only with a fake SMTP server in tests (STARTTLS before login, send_message after; no Brevo/Resend); no real email was sent and no real SMTP send was tested
+- Google Sheets sync not tested live (no service account configured); 503/SpreadsheetError paths tested
+
 Next Slice Instructions
 
-Start Slice 4 — Change Detection, Exports, Email Digests & Deployment.
-1. Build agent/differ.py: normalized snapshot hashing and change_events diff logging when deadlines, cycle status, funding, or requirements change; keep manual overrides and user_status untouched.
-2. Build exports/spreadsheet.py: multi-tab .xlsx (Programs, Deadlines & Risk, Essay & Docs Checklist, Change Log) + .csv + optional Google Sheets sync. Include fit_score, score_breakdown, risk_tier, recommended_start_date, confidence fields.
-3. Build exports/calendar_ics.py: .ics for Admission, Funding, Priority and Recommended Start dates with 30/14/3-day VALARM triggers.
-4. Build exports/digest.py: HTML digest renderer + Gmail SMTP sender (smtplib STARTTLS port 587 only; no Brevo/Resend); verify email ownership before sending; daily/bidaily/weekly frequencies; bottleneck week and risk highlights from ml/clustering.py.
-5. Build scripts/run_change_monitor.py and scripts/run_scheduled_digest.py (both support --dry-run) and .github/workflows/scheduler.yml.
-6. Final verification: run real deep scrapes for personal profiles, test incognito accessibility, confirm .xlsx/.ics downloads and digest preview, and prepare Festivity with Data submission copy & test instructions.
+Remaining from Slice 4 checklist:
+1. Final verification with real accounts: run deep scrapes for personal profiles, test incognito accessibility of the public deployment, set GitHub Secrets for the scheduler workflow, and do one real Gmail SMTP test send after verifying a real email address.
+2. Confirm .xlsx/.csv/.ics downloads and digest preview in a browser (visual review).
+3. Prepare Festivity with Data submission copy, test instructions, and deployment notes.
 Rules to keep: get_settings() only, no dummy data in app code/DB, keep agent/, ml/, exports/, db/ free of Streamlit imports, keep manual overrides and user_status intact, never overwrite evidence-grounded deadlines with model output, never output fabricated admission probabilities.

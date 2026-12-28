@@ -37,13 +37,19 @@ class Settings(BaseSettings):
     exa_api_key: str = ""
     exa_search_url: str = "https://api.exa.ai/search"
 
-    # Email (Slice 4)
+    # Email (Slice 4, Gmail SMTP only)
     email_provider: Literal["smtp"] = "smtp"
     email_from: str = ""
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: str = ""
+    smtp_timeout_seconds: int = Field(default=20, ge=5, le=120)
+    email_verification_minutes: int = Field(default=30, ge=5, le=1440)
+
+    # Optional Google Sheets sync
+    google_service_account_file: str = ""
+    google_sheets_id: str = ""
 
     # Scraper
     scraper_user_agent: str = (
@@ -85,6 +91,20 @@ class Settings(BaseSettings):
         }
         return bool(keys[self.search_provider].strip())
 
+    def email_configured(self) -> bool:
+        return bool(
+            self.email_from.strip()
+            and self.smtp_host.strip()
+            and self.smtp_port
+            and self.smtp_user.strip()
+            and self.smtp_password.strip()
+        )
+
+    def google_sheets_configured(self) -> bool:
+        return bool(
+            self.google_service_account_file.strip() and self.google_sheets_id.strip()
+        )
+
     def status_summary(self) -> dict[str, object]:
         return {
             "app_name": self.app_name,
@@ -97,9 +117,8 @@ class Settings(BaseSettings):
             "search_provider": self.search_provider,
             "search_key_configured": self.active_search_key_present(),
             "email_provider": self.email_provider,
-            "email_configured": bool(
-                  self.email_from and self.smtp_user and self.smtp_password 
-             ),
+            "email_configured": self.email_configured(),
+            "google_sheets_configured": self.google_sheets_configured(),
         }
 
 

@@ -228,6 +228,19 @@ class RescoreRequest(BaseModel):
     weights: FitWeights | None = None
     feedback_alpha: float | None = Field(default=None, ge=0.0, le=1.0)
 
+
+class WorkspaceSettingsPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    digest_freq: DigestFrequency
+
+
+class EmailVerifyConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str = Field(min_length=4, max_length=128)
+
+
 class DocsAndEssayItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

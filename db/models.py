@@ -39,6 +39,10 @@ class Workspace(Base):
     owner_email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     digest_freq: Mapped[str] = mapped_column(String(16), default="weekly")
+    email_verification_token: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    email_verification_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     last_digest_sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

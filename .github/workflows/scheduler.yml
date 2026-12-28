@@ -1,0 +1,46 @@
+name: Omowe Scheduler
+
+# Free daily cron: re-check tracked URLs for changes, then send digests that
+# are due for each workspace (daily / bidaily / weekly preferences respected).
+on:
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: omowe-scheduler
+  cancel-in-progress: false
+
+jobs:
+  monitor-and-digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_ENV: production
+      APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # LLM / search keys are not needed by the monitor or digest jobs.
+      EMAIL_PROVIDER: smtp
+      EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PORT: "587"
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Re-check tracked URLs for changes
+        run: python -m scripts.run_change_monitor
+
+      - name: Send due email digests
+        run: python -m scripts.run_scheduled_digest
