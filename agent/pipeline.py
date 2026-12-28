@@ -21,12 +21,15 @@ from agent.search import SearchError, SearchProvider, get_search_provider
 from app.config import Settings, get_settings
 from app.schemas import (
     ApplicantProfile,
+    ConfidenceLabel,
     FetchedPage,
     ScrapeJobStatus,
     ScrapeMode,
 )
 from db.models import ScrapeJobRow
 from db.repository import Repository
+from ml.confidence_model import classify_extraction, load_artifact
+from ml.service import MLService
 
 QUICK_RANGE = (3, 10)
 DEEP_RANGE = (11, 150)
@@ -99,11 +102,13 @@ class Pipeline:
         settings: Settings | None = None,
         search_provider: SearchProvider | None = None,
         scraper: Scraper | None = None,
+        ml_service: MLService | None = None,
     ) -> None:
         self.repo = repo
         self.settings = settings or get_settings()
         self._search = search_provider
         self._scraper = scraper
+        self._ml_service = ml_service
         self._running: set[str] = set()
 
     def create_job(
@@ -249,7 +254,39 @@ class Pipeline:
             self._set_status(state, ScrapeJobStatus.FAILED)
             return self._reload(state.job_id)
 
+        await self._rescore(state)
         return self._finish(state)
+
+    async def _rescore(self, state: _JobState) -> None:
+        """Score fit, deadline risk and ranks after the job collects programs."""
+        if not self.settings.ml_auto_rescore:
+            return
+        if self.repo.get_latest_profile(state.workspace_id) is None:
+            return
+        service = self._ml_service or MLService(self.repo, settings=self.settings)
+        try:
+            summary = await asyncio.to_thread(service.rescore_workspace, state.workspace_id)
+        except Exception as exc:  # scoring must never fail a finished scrape job
+            await self._emit(
+                state,
+                "score",
+                "warning",
+                f"Scoring skipped: {exc}",
+                {"error": str(exc)},
+            )
+            return
+        await self._emit(
+            state,
+            "score",
+            "info",
+            f"Scored & clustered {summary['scored']} programs",
+            {
+                "scored": summary["scored"],
+                "risk_counts": summary["risk_counts"],
+                "bottleneck_weeks": len(summary["bottleneck_weeks"]),
+                "feedback_fitted": summary["feedback"]["fitted"],
+            },
+        )
 
     def _reload(self, job_id: str) -> ScrapeJobRow:
         job = self.repo.get_scrape_job(job_id)
@@ -507,6 +544,11 @@ class Pipeline:
         updates: dict[str, Any] = {"canonical_url": canonicalize_url(final_url)}
         if not result.record.country and candidate.country:
             updates["country"] = candidate.country
+        prediction = classify_extraction(
+            page, result, settings=self.settings, bundle=load_artifact(self.settings)
+        )
+        updates["confidence_label"] = ConfidenceLabel(prediction.label)
+        updates["confidence_score"] = prediction.probability
         record = result.record.model_copy(update=updates)
         try:
             program, change_events = self.repo.upsert_program(

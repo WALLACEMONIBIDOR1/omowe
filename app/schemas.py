@@ -202,6 +202,32 @@ class WorkspaceProgramPatch(BaseModel):
     user_status: UserStatus | None = None
     manual_overrides: dict[str, Any] | None = None
 
+
+class FitWeights(BaseModel):
+    """User-adjustable hybrid fit weights (normalized before scoring)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    semantic_similarity: float = Field(default=0.35, ge=0.0, le=10.0)
+    gpa_margin: float = Field(default=0.10, ge=0.0, le=10.0)
+    funding_match: float = Field(default=0.20, ge=0.0, le=10.0)
+    country_match: float = Field(default=0.15, ge=0.0, le=10.0)
+    waiver_compatibility: float = Field(default=0.05, ge=0.0, le=10.0)
+    choice_tier: float = Field(default=0.15, ge=0.0, le=10.0)
+
+    @model_validator(mode="after")
+    def _positive_total(self) -> Self:
+        if sum(self.model_dump().values()) <= 0:
+            raise ValueError("At least one fit weight must be greater than zero")
+        return self
+
+
+class RescoreRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    weights: FitWeights | None = None
+    feedback_alpha: float | None = Field(default=None, ge=0.0, le=1.0)
+
 class DocsAndEssayItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

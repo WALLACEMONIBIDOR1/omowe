@@ -303,6 +303,56 @@ class Repository:
             session.refresh(link)
             return link
 
+    def update_workspace_program_ml(
+        self,
+        workspace_id: str,
+        program_id: str,
+        *,
+        fit_score: float | None,
+        score_breakdown: dict[str, Any],
+        risk_tier: str | None,
+        recommended_start_date: date | None,
+        rank_position: int | None,
+    ) -> WorkspaceProgram:
+        """Write ML-owned fields only. Overrides, status and deadlines are untouched.
+
+        Unlike ``update_workspace_program``, ``None`` clears ML fields (for example
+        a recommended start date when no upcoming deadline exists).
+        """
+        with self._session_factory.begin() as session:
+            link = session.scalar(
+                select(WorkspaceProgram).where(
+                    WorkspaceProgram.workspace_id == workspace_id,
+                    WorkspaceProgram.program_id == program_id,
+                )
+            )
+            if link is None:
+                raise LookupError(
+                    f"Program {program_id} is not linked to workspace {workspace_id}"
+                )
+            link.fit_score = fit_score
+            link.score_breakdown_json = score_breakdown
+            link.risk_tier = risk_tier
+            link.recommended_start_date = recommended_start_date
+            link.rank_position = rank_position
+            session.flush()
+            session.refresh(link)
+            return link
+
+    def update_program_confidence(
+        self, program_id: str, *, label: str, score: float
+    ) -> Program | None:
+        """Update only the ML confidence fields of a shared program row."""
+        with self._session_factory.begin() as session:
+            program = session.get(Program, program_id)
+            if program is None:
+                return None
+            program.confidence_label = label
+            program.confidence_score = max(0.0, min(1.0, float(score)))
+            session.flush()
+            session.refresh(program)
+            return program
+
     def get_effective_program(self, workspace_id: str, program_id: str) -> dict[str, Any] | None:
         """Return program data with this workspace's overrides and status applied.
 

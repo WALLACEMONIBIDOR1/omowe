@@ -1,0 +1,156 @@
+{
+  "generated_at": "2026-12-28T12:56:19.590519+00:00",
+  "dataset_path": "/home/lordwallace/.freebuff/worktrees/53705eb2/omowe/ml/artifacts/confidence_training_data.jsonl",
+  "samples": 53,
+  "label_counts": {
+    "High Confidence": 11,
+    "Verify Manually": 39,
+    "Stale Cycle": 3
+  },
+  "cv_folds": 3,
+  "cv_strategy": "StratifiedKFold(shuffle=True, random_state=42)",
+  "selected_model": "logistic_regression",
+  "models": {
+    "logistic_regression": {
+      "accuracy": 1.0,
+      "macro_precision": 1.0,
+      "macro_recall": 1.0,
+      "macro_f1": 1.0,
+      "weighted_precision": 1.0,
+      "weighted_recall": 1.0,
+      "weighted_f1": 1.0,
+      "per_class": {
+        "High Confidence": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 11
+        },
+        "Verify Manually": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 39
+        },
+        "Stale Cycle": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 3
+        }
+      },
+      "confusion_matrix": [
+        [
+          11,
+          0,
+          0
+        ],
+        [
+          0,
+          39,
+          0
+        ],
+        [
+          0,
+          0,
+          3
+        ]
+      ],
+      "labels": [
+        "High Confidence",
+        "Verify Manually",
+        "Stale Cycle"
+      ]
+    },
+    "hist_gradient_boosting": {
+      "accuracy": 1.0,
+      "macro_precision": 1.0,
+      "macro_recall": 1.0,
+      "macro_f1": 1.0,
+      "weighted_precision": 1.0,
+      "weighted_recall": 1.0,
+      "weighted_f1": 1.0,
+      "per_class": {
+        "High Confidence": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 11
+        },
+        "Verify Manually": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 39
+        },
+        "Stale Cycle": {
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0,
+          "support": 3
+        }
+      },
+      "confusion_matrix": [
+        [
+          11,
+          0,
+          0
+        ],
+        [
+          0,
+          39,
+          0
+        ],
+        [
+          0,
+          0,
+          3
+        ]
+      ],
+      "labels": [
+        "High Confidence",
+        "Verify Manually",
+        "Stale Cycle"
+      ]
+    }
+  },
+  "confusion_matrix": [
+    [
+      11,
+      0,
+      0
+    ],
+    [
+      0,
+      39,
+      0
+    ],
+    [
+      0,
+      0,
+      3
+    ]
+  ],
+  "labels": [
+    "High Confidence",
+    "Verify Manually",
+    "Stale Cycle"
+  ],
+  "feature_importance": {
+    "official_domain": 0.0449,
+    "aggregator_domain": 0.0362,
+    "explicit_target_year": 0.0563,
+    "structured_date": 0.0996,
+    "stale_keyword": 0.006,
+    "is_pdf": 0.0079,
+    "evidence_verified": 0.1861,
+    "snippet_length_ratio": 0.0593,
+    "deadline_type_count": 0.0705,
+    "days_to_earliest_deadline": 0.09,
+    "deadline_in_past": 0.1228,
+    "docs_count": 0.0377,
+    "title_present": 0.0046,
+    "upcoming_deadline": 0.178
+  },
+  "feature_importance_method": "mean_abs_coefficient"
+}

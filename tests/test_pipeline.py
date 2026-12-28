@@ -49,6 +49,7 @@ def _setup(tmp_path: Path, *, results_per_query: int = 20) -> tuple[Repository, 
         pipeline_max_retries=1,
         pipeline_retry_backoff_seconds=0.0,
         scraper_domain_delay_seconds=0.0,
+        ml_auto_rescore=False,
     )
     return repo, settings, workspace.id
 

@@ -1,6 +1,6 @@
 PROGRESS.md — Omowe Build Tracker
 
-Current Status: Slice 2 Complete (Agentic Intake, Async Queue & Live UI — Quick + Deep Modes)
+Current Status: Slice 3 Complete (All 4 ML Modules, Evaluation Notebook & ML UI Wiring)
 
 Build Slices Checklist
 
@@ -34,17 +34,17 @@ Slice 2 — Agentic Intake, Async Queue & Live UI (Quick + Deep Modes)
 
 Slice 3 — All 4 ML Modules & Evaluation Notebook (can parallelize ML modules once Slice 1 schema is stable)
 
-[ ] Build ml/ranker.py (hybrid sentence-transformers cosine similarity + structured features: GPA margin, funding match, country match, waiver compatibility, choice tier + user-adjustable weights)
+[x] Build ml/ranker.py (hybrid sentence-transformers cosine similarity + structured features: GPA margin, funding match, country match, waiver compatibility, choice tier + user-adjustable weights)
 
-[ ] Build ml/confidence_model.py and ml/train_confidence.py (train Logistic Regression / HistGradientBoostingClassifier on real fetched page/extraction signals with stratified CV, saving model artifact via joblib and classifying High Confidence / Verify Manually / Stale Cycle)
+[x] Build ml/confidence_model.py and ml/train_confidence.py (train Logistic Regression / HistGradientBoostingClassifier on real fetched page/extraction signals with stratified CV, saving model artifact via joblib and classifying High Confidence / Verify Manually / Stale Cycle)
 
-[ ] Build ml/clustering.py (temporal deadline clustering via DBSCAN/K-Means + workload effort score outputting bottleneck weeks, recommended_start_date, and risk_tier)
+[x] Build ml/clustering.py (temporal deadline clustering via DBSCAN/K-Means + workload effort score outputting bottleneck weeks, recommended_start_date, and risk_tier)
 
-[ ] Build ml/feedback_reranker.py (online regularized Ridge/Logistic preference re-ranker updating unreviewed rows when users mark Shortlist / Maybe / Skip, showing rank-delta badges)
+[x] Build ml/feedback_reranker.py (online regularized Ridge/Logistic preference re-ranker updating unreviewed rows when users mark Shortlist / Maybe / Skip, showing rank-delta badges)
 
-[ ] Wire ML scores, confidence badges, risk charts/heatmap, and online re-ranking into app/main.py and app/ui_streamlit.py
+[x] Wire ML scores, confidence badges, risk charts/heatmap, and online re-ranking into app/main.py and app/ui_streamlit.py
 
-[ ] Create notebooks/ml_evaluation.ipynb documenting CV metrics, confusion matrix, and feature importances for the ML Evaluation tab & reviewers
+[x] Create notebooks/ml_evaluation.ipynb documenting CV metrics, confusion matrix, and feature importances for the ML Evaluation tab & reviewers
 
 Slice 4 — Change Detection, Exports, Email Digests & Deployment
 
@@ -182,13 +182,62 @@ Slice 2 Verification Results (run 2026-12-28, SQLite ./omowe.db, provider Groq +
 - Workspace has 11 saved programs after both runs; fit_score, risk_tier, rank_position are NULL (left for Slice 3)
 - Streamlit app starts on 127.0.0.1:8501 (HTTP 200) and AppTest run shows no exceptions; not visually reviewed in a browser
 
+Slice 3 Completed Files
+
+ml/
+- ml/__init__.py — package marker
+- ml/confidence_features.py — 14 observable features (official/aggregator domain, explicit target year, structured date, stale keyword, PDF flag, evidence_verified, snippet length ratio, deadline type count, days to earliest deadline, deadline in past, docs count, title present, upcoming deadline); features_from_page and features_from_program; FEATURE_NAMES
+- ml/confidence_model.py — load_artifact, predict_from_features, classify_extraction, classify_program; guard keeps no-evidence records at Verify Manually; falls back to rules when no model artifact exists
+- ml/train_confidence.py — reproducible StratifiedKFold CV for LogisticRegression and HistGradientBoostingClassifier; picks best macro-F1, prefers LogisticRegression when within 0.02; feature importance via mean abs coefficient or permutation importance; saves confidence_model.joblib and confidence_metrics.json; CLI `python -m ml.train_confidence`
+- ml/ranker.py — HybridFitRanker with lazy sentence-transformers embeddings (all-MiniLM-L6-v2, cached by text hash), structured features (gpa_margin, funding_match, country_match, waiver_compatibility, choice_tier), DEFAULT_WEIGHTS + normalize_weights, score_program/score_programs, fit score 0-1 (never admission probability)
+- ml/clustering.py — workload_effort_score from docs_and_essays (essay 3.0, test 1.5, references 1.5, transcripts 1.0, CV 0.5, other 0.5, Verify Manually +1.0), lead_days_for (7 + 4*effort, capped 90), weekly buckets + DBSCAN (eps 7 days) bottleneck weeks, forecast_program/forecast_programs with risk tier bump in bottleneck weeks
+- ml/feedback_reranker.py — Ridge (alpha 1.0) on shortlist/applied/submitted = 1 and skip = 0; maybe is neutral/unreviewed; unreviewed rows get base_fit + alpha*(preference-0.5); reports base_rank, feedback rank, rank_delta; inactive unless >= 2 positive and >= 2 negative labels
+- ml/service.py — MLService.rescore_workspace, summary, rescore_confidence, evaluation; writes only fit_score, score_breakdown_json, risk_tier, recommended_start_date, rank_position via repository.update_workspace_program_ml
+- ml/artifacts/ — real collected dataset (53 samples), trained model artifact, CV metrics JSON
+
+scripts/
+- scripts/collect_confidence_data.py — reads real candidate/rejected/saved URLs from scrape_jobs traces and programs, re-fetches with Scraper (robots + rate limits), labels by extractor outcome, adds stored real programs whose URL was not re-fetched; --dry-run/--limit; JSONL output
+
+notebooks/
+- notebooks/ml_evaluation.ipynb — real dataset stats, CV metrics table, confusion matrix, feature importance, ranker weight ablation (hybrid vs semantic-only vs structured-only), deadline risk forecast chart, feedback re-ranker status
+
+config / deps
+- app/config.py — ml_embedding_model, ml_artifacts_dir, ml_confidence_min_samples, ml_reranker_min_labels, ml_auto_rescore
+- app/schemas.py — FitWeights, RescoreRequest
+- db/repository.py — update_workspace_program_ml (can clear None ML fields), update_program_confidence
+- agent/pipeline.py — classifies extraction confidence with trained model before save; rescores workspace after job (graceful warning if scoring fails); Pipeline accepts ml_service
+- app/main.py — create_app accepts ml_service; PATCH user_status triggers feedback rescore; POST /api/workspaces/{id}/rescore, GET /api/workspaces/{id}/ml/summary, GET /api/workspaces/{id}/ml/evaluation, POST /api/workspaces/{id}/ml/confidence
+- app/ui_streamlit.py — sheet columns fit_score, rank_position, rank_delta badges, risk_tier, recommended_start_date; sidebar weight sliders + feedback alpha + Recalculate scores; tabs Workspace / Deadline Risk (peak crunch chart, bottleneck weeks, per-program forecast) / ML Evaluation (CV metrics, confusion matrix, feature importance, weights, reclassify button)
+- requirements.txt — numpy, scikit-learn, joblib, sentence-transformers, matplotlib, nbformat
+- pyproject.toml — ruff excludes notebooks
+- tests/test_api.py — injects MLService with fake embedder; tests/test_pipeline.py — disables auto rescore
+- .env.example — ML settings documented
+
+Slice 3 API Additions
+- POST /api/workspaces/{id}/rescore {weights?, feedback_alpha?} -> summary (scored, weights, feedback details, risk_counts, weeks, bottleneck_weeks); 409 no profile, 422 bad weights/alpha, 503 ranker unavailable
+- GET /api/workspaces/{id}/ml/summary -> default/current weights, risk_counts, weeks, bottleneck_weeks, program_count, confidence_model_available
+- GET /api/workspaces/{id}/ml/evaluation -> real CV metrics JSON (samples, label_counts, cv_folds, selected_model, per-class P/R/F1, confusion matrix, feature importance), artifact status, default weights
+- POST /api/workspaces/{id}/ml/confidence -> re-classify stored programs with the trained confidence model (updates programs confidence_label/confidence_score only)
+- PATCH /api/workspaces/{id}/programs/{program_id} with user_status now re-runs rescore (updates rank_position and rank_delta; manual overrides, status and deadlines untouched)
+
+Slice 3 Verification Results (run 2026-12-28, worktree slice-3-ml-modules-plan, .venv Python 3.13.5)
+- Environment: .venv created; requirements installed (torch 2.16.0+cpu from PyTorch CPU index, sentence-transformers 6.3.0, scikit-learn 1.10.0, streamlit 1.69.0); real omowe.db copied from ~/omowe
+- Real confidence dataset: 103 real URLs from job traces + stored programs; 45 re-fetched pages + 8 stored real programs not re-fetched = 53 labeled samples {High Confidence 11, Verify Manually 39, Stale Cycle 3}; DNS/SSL failures skipped, no synthetic rows
+- python -m ml.train_confidence: 53 samples, StratifiedKFold 3 folds (min class 3); logistic_regression and hist_gradient_boosting both accuracy 1.0 / macro-F1 1.0; selected logistic_regression; confusion matrix [[11,0,0],[0,39,0],[0,0,3]]; feature importance top: evidence_verified 0.186, upcoming_deadline 0.178, deadline_in_past 0.123; artifact + metrics saved in ml/artifacts. Note: labels come from extractor outcomes, so CV is near-perfect and small-sample; treat as baseline
+- Real workspace rescore (11 programs, workspace 5f9e884a): fit scores 0.410-0.691, ranks 1-11, risk_counts Low 9 / Moderate 2, bottleneck week 2027-09-27 (2 deadlines), recommended start dates computed; confidence re-score returned model probabilities ~0.84-0.92 for High Confidence and Stale Cycle kept
+- API smoke (uvicorn 127.0.0.1:8000): GET /health 200; POST rescore with custom weights 200 (weights normalized, 11 scored); GET ml/summary 200 (7 weeks, 1 bottleneck, confidence_model_available True); GET ml/evaluation 200 (53 samples, logistic_regression, macro_f1 1.0); GET programs returns fit_score/rank_position/risk_tier/recommended_start_date
+- Streamlit: server started 127.0.0.1:8501 HTTP 200; AppTest run with real workspace shows tabs Workspace / Deadline Risk / ML Evaluation, 8 dataframes, 0 exceptions, 0 errors, 0 warnings (not visually reviewed in a browser)
+- notebooks/ml_evaluation.ipynb: all code cells executed against real dataset and omowe.db without errors (nbformat valid; matplotlib Agg)
+- ruff check .: All checks passed
+- pytest -q: 59 passed
+
 Next Slice Instructions
 
-Start Slice 3 — All 4 ML Modules & Evaluation Notebook.
-1. Build ml/ranker.py: hybrid sentence-transformers cosine similarity + structured features (GPA margin, funding match, country match, waiver compatibility, choice tier) with user-adjustable weights. Write fit_score, score_breakdown_json, rank_position into workspace_programs (currently NULL).
-2. Build ml/confidence_model.py and ml/train_confidence.py: train on real fetched page/extraction signals with stratified CV, save artifact via joblib, classify High Confidence / Verify Manually / Stale Cycle.
-3. Build ml/clustering.py: temporal deadline clustering (DBSCAN/K-Means) + workload effort score; output bottleneck weeks, recommended_start_date, risk_tier.
-4. Build ml/feedback_reranker.py: online regularized Ridge/Logistic re-ranker updated when users mark Shortlist / Maybe / Skip; show rank-delta badges.
-5. Wire ML scores, confidence badges, risk heatmap, and online re-ranking into app/main.py and app/ui_streamlit.py. Add tests inside tests/ only.
-6. Create notebooks/ml_evaluation.ipynb with CV metrics, confusion matrix, feature importances.
-Rules to keep: get_settings() only, no dummy data in app code/DB, keep agent/, ml/, exports/, db/ free of Streamlit imports, keep manual overrides and user_status intact, do not overwrite evidence-grounded deadlines with model output. Keep email code out until Slice 4 (Gmail SMTP only).
+Start Slice 4 — Change Detection, Exports, Email Digests & Deployment.
+1. Build agent/differ.py: normalized snapshot hashing and change_events diff logging when deadlines, cycle status, funding, or requirements change; keep manual overrides and user_status untouched.
+2. Build exports/spreadsheet.py: multi-tab .xlsx (Programs, Deadlines & Risk, Essay & Docs Checklist, Change Log) + .csv + optional Google Sheets sync. Include fit_score, score_breakdown, risk_tier, recommended_start_date, confidence fields.
+3. Build exports/calendar_ics.py: .ics for Admission, Funding, Priority and Recommended Start dates with 30/14/3-day VALARM triggers.
+4. Build exports/digest.py: HTML digest renderer + Gmail SMTP sender (smtplib STARTTLS port 587 only; no Brevo/Resend); verify email ownership before sending; daily/bidaily/weekly frequencies; bottleneck week and risk highlights from ml/clustering.py.
+5. Build scripts/run_change_monitor.py and scripts/run_scheduled_digest.py (both support --dry-run) and .github/workflows/scheduler.yml.
+6. Final verification: run real deep scrapes for personal profiles, test incognito accessibility, confirm .xlsx/.ics downloads and digest preview, and prepare Festivity with Data submission copy & test instructions.
+Rules to keep: get_settings() only, no dummy data in app code/DB, keep agent/, ml/, exports/, db/ free of Streamlit imports, keep manual overrides and user_status intact, never overwrite evidence-grounded deadlines with model output, never output fabricated admission probabilities.
