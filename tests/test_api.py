@@ -20,6 +20,23 @@ from app.schemas import (
     ScrapeMode,
 )
 from db.repository import Repository, make_engine
+from ml.ranker import HybridFitRanker
+from ml.service import MLService
+
+
+def _fake_embed(texts: list[str]):
+    import hashlib
+    import re
+
+    import numpy as np
+
+    dims = 16
+    matrix = np.zeros((len(texts), dims))
+    for row, text in enumerate(texts):
+        for token in re.findall(r"[a-z]+", text.lower()):
+            bucket = int(hashlib.sha256(token.encode()).hexdigest(), 16) % dims
+            matrix[row, bucket] += 1.0
+    return matrix
 
 
 def _make_repo(tmp_path: Path) -> tuple[Repository, Settings]:
@@ -87,11 +104,17 @@ class FakePipeline:
 
 def _client(tmp_path: Path) -> tuple[TestClient, Repository]:
     repo, settings = _make_repo(tmp_path)
+    ml_service = MLService(
+        repo,
+        settings=settings,
+        ranker=HybridFitRanker(settings, embed_fn=_fake_embed),
+    )
     app = create_app(
         repo=repo,
         profiler=ProfilerAgent(completion=_fake_completion),
         pipeline=FakePipeline(repo),
         settings=settings,
+        ml_service=ml_service,
     )
     return TestClient(app), repo
 

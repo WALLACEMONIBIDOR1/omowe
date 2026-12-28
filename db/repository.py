@@ -278,7 +278,6 @@ class Repository:
                 link.user_status = user_status.value
             if manual_overrides is not None:
                 if replace_overrides:
-<<<<<<< HEAD
                     link.manual_overrides_json = {
                         key: value for key, value in manual_overrides.items() if value is not None
                     }
@@ -289,12 +288,6 @@ class Repository:
                             merged.pop(key, None)
                         else:
                             merged[key] = value
-=======
-                    link.manual_overrides_json = dict(manual_overrides)
-                else:
-                    merged = dict(link.manual_overrides_json or {})
-                    merged.update(manual_overrides)
->>>>>>> freebuff/slice-1-scholarship-verification-plan
                     link.manual_overrides_json = merged
             if fit_score is not None:
                 link.fit_score = fit_score
@@ -309,6 +302,56 @@ class Repository:
             session.flush()
             session.refresh(link)
             return link
+
+    def update_workspace_program_ml(
+        self,
+        workspace_id: str,
+        program_id: str,
+        *,
+        fit_score: float | None,
+        score_breakdown: dict[str, Any],
+        risk_tier: str | None,
+        recommended_start_date: date | None,
+        rank_position: int | None,
+    ) -> WorkspaceProgram:
+        """Write ML-owned fields only. Overrides, status and deadlines are untouched.
+
+        Unlike ``update_workspace_program``, ``None`` clears ML fields (for example
+        a recommended start date when no upcoming deadline exists).
+        """
+        with self._session_factory.begin() as session:
+            link = session.scalar(
+                select(WorkspaceProgram).where(
+                    WorkspaceProgram.workspace_id == workspace_id,
+                    WorkspaceProgram.program_id == program_id,
+                )
+            )
+            if link is None:
+                raise LookupError(
+                    f"Program {program_id} is not linked to workspace {workspace_id}"
+                )
+            link.fit_score = fit_score
+            link.score_breakdown_json = score_breakdown
+            link.risk_tier = risk_tier
+            link.recommended_start_date = recommended_start_date
+            link.rank_position = rank_position
+            session.flush()
+            session.refresh(link)
+            return link
+
+    def update_program_confidence(
+        self, program_id: str, *, label: str, score: float
+    ) -> Program | None:
+        """Update only the ML confidence fields of a shared program row."""
+        with self._session_factory.begin() as session:
+            program = session.get(Program, program_id)
+            if program is None:
+                return None
+            program.confidence_label = label
+            program.confidence_score = max(0.0, min(1.0, float(score)))
+            session.flush()
+            session.refresh(program)
+            return program
 
     def get_effective_program(self, workspace_id: str, program_id: str) -> dict[str, Any] | None:
         """Return program data with this workspace's overrides and status applied.
@@ -329,7 +372,6 @@ class Repository:
                 return None
             return self._effective_dict(program, link)
 
-<<<<<<< HEAD
     def get_latest_profile(self, workspace_id: str) -> ApplicantProfileRow | None:
         with self._session_factory() as session:
             return session.scalar(
@@ -338,8 +380,6 @@ class Repository:
                 .order_by(ApplicantProfileRow.created_at.desc())
             )
 
-=======
->>>>>>> freebuff/slice-1-scholarship-verification-plan
     def list_workspace_programs(self, workspace_id: str) -> list[dict[str, Any]]:
         with self._session_factory() as session:
             rows = session.execute(
@@ -371,7 +411,6 @@ class Repository:
             "confidence_score": program.confidence_score,
             "scraped_at": program.scraped_at,
             "snapshot_hash": program.snapshot_hash,
-<<<<<<< HEAD
             "scraped_values": {
                 "institution": program.institution,
                 "program_name": program.program_name,
@@ -382,8 +421,6 @@ class Repository:
                 "funding_deadline": program.funding_deadline,
                 "priority_deadline": program.priority_deadline,
             },
-=======
->>>>>>> freebuff/slice-1-scholarship-verification-plan
             # Workspace-owned state
             "user_status": link.user_status,
             "manual_overrides": dict(link.manual_overrides_json or {}),
@@ -452,7 +489,6 @@ class Repository:
     def get_scrape_job(self, job_id: str) -> ScrapeJobRow | None:
         with self._session_factory() as session:
             return session.get(ScrapeJobRow, job_id)
-<<<<<<< HEAD
 
     def list_scrape_jobs(self, workspace_id: str, limit: int = 10) -> list[ScrapeJobRow]:
         with self._session_factory() as session:
@@ -464,5 +500,3 @@ class Repository:
                     .limit(limit)
                 )
             )
-=======
->>>>>>> freebuff/slice-1-scholarship-verification-plan

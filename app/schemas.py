@@ -4,15 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from enum import StrEnum
-<<<<<<< HEAD
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-=======
-from typing import Any, Literal
-
-from pydantic import BaseModel, ConfigDict, Field, field_validator
->>>>>>> freebuff/slice-1-scholarship-verification-plan
 
 
 def utcnow() -> datetime:
@@ -73,7 +67,6 @@ class DigestFrequency(StrEnum):
     WEEKLY = "weekly"
 
 
-<<<<<<< HEAD
 class ChoiceTier(BaseModel):
     """One ranked preference tier (first, second or third choice)."""
 
@@ -85,15 +78,12 @@ class ChoiceTier(BaseModel):
     notes: str = ""
 
 
-=======
->>>>>>> freebuff/slice-1-scholarship-verification-plan
 class ApplicantProfile(BaseModel):
     """Structured constraints extracted from the Profiler Agent chat."""
 
     model_config = ConfigDict(extra="forbid")
 
     choices: list[str] = Field(
-<<<<<<< HEAD
         default_factory=list, description="Preferred degree levels or fields (free text)"
     )
     first_choice: ChoiceTier | None = None
@@ -101,26 +91,16 @@ class ApplicantProfile(BaseModel):
     third_choice: ChoiceTier | None = None
     gpa: float | None = Field(default=None, ge=0.0, le=5.0)
     gpa_scale: float = Field(default=4.0, ge=1.0, le=5.0)
-=======
-        default_factory=list, description="Preferred degree levels or fields"
-    )
-    gpa: float | None = Field(default=None, ge=0.0, le=5.0)
->>>>>>> freebuff/slice-1-scholarship-verification-plan
     strengths: list[str] = Field(default_factory=list)
     gaps: list[str] = Field(default_factory=list)
     countries: list[str] = Field(default_factory=list)
     funding_need: FundingType = FundingType.UNSPECIFIED
     waivers: list[str] = Field(default_factory=list, description="Test waivers the user needs")
-<<<<<<< HEAD
     target_min: int = Field(default=3, ge=1, le=150)
     target_max: int = Field(default=10, ge=1, le=150)
     targets_set: bool = Field(
         default=False, description="True when the user stated a target program count range"
     )
-=======
-    target_min: int = Field(default=3, ge=1)
-    target_max: int = Field(default=10, ge=1)
->>>>>>> freebuff/slice-1-scholarship-verification-plan
 
     @field_validator("target_max")
     @classmethod
@@ -130,7 +110,6 @@ class ApplicantProfile(BaseModel):
             raise ValueError("target_max must be greater than or equal to target_min")
         return value
 
-<<<<<<< HEAD
     @model_validator(mode="after")
     def _mark_explicit_target(self) -> Self:
         if self.target_min != 3 or self.target_max != 10:
@@ -222,8 +201,32 @@ class WorkspaceProgramPatch(BaseModel):
 
     user_status: UserStatus | None = None
     manual_overrides: dict[str, Any] | None = None
-=======
->>>>>>> freebuff/slice-1-scholarship-verification-plan
+
+
+class FitWeights(BaseModel):
+    """User-adjustable hybrid fit weights (normalized before scoring)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    semantic_similarity: float = Field(default=0.35, ge=0.0, le=10.0)
+    gpa_margin: float = Field(default=0.10, ge=0.0, le=10.0)
+    funding_match: float = Field(default=0.20, ge=0.0, le=10.0)
+    country_match: float = Field(default=0.15, ge=0.0, le=10.0)
+    waiver_compatibility: float = Field(default=0.05, ge=0.0, le=10.0)
+    choice_tier: float = Field(default=0.15, ge=0.0, le=10.0)
+
+    @model_validator(mode="after")
+    def _positive_total(self) -> Self:
+        if sum(self.model_dump().values()) <= 0:
+            raise ValueError("At least one fit weight must be greater than zero")
+        return self
+
+
+class RescoreRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    weights: FitWeights | None = None
+    feedback_alpha: float | None = Field(default=None, ge=0.0, le=1.0)
 
 class DocsAndEssayItem(BaseModel):
     model_config = ConfigDict(extra="forbid")

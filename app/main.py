@@ -26,11 +26,14 @@ from app.schemas import (
     FundingType,
     JobCreateRequest,
     ProfilerTurnRequest,
+    RescoreRequest,
     WorkspaceCreateRequest,
     WorkspaceProgramPatch,
 )
 from db.models import ScrapeJobRow
 from db.repository import Repository, make_engine
+from ml.ranker import RankerError
+from ml.service import MLService, MLServiceError
 
 logger = logging.getLogger("omowe.api")
 
@@ -112,12 +115,14 @@ def create_app(
     profiler: ProfilerAgent | None = None,
     pipeline: Pipeline | None = None,
     settings: Settings | None = None,
+    ml_service: MLService | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     repo = repo or Repository(make_engine(settings.database_url))
     repo.init_db()
     profiler = profiler or ProfilerAgent()
-    pipeline = pipeline or Pipeline(repo, settings=settings)
+    ml_service = ml_service or MLService(repo, settings=settings)
+    pipeline = pipeline or Pipeline(repo, settings=settings, ml_service=ml_service)
     tasks: set[asyncio.Task[Any]] = set()
 
     @asynccontextmanager
@@ -132,6 +137,7 @@ def create_app(
     app.state.repo = repo
     app.state.profiler = profiler
     app.state.pipeline = pipeline
+    app.state.ml_service = ml_service
     app.state.settings = settings
     app.state.tasks = tasks
 
@@ -316,10 +322,51 @@ def create_app(
             user_status=payload.user_status,
             manual_overrides=overrides,
         )
+        if payload.user_status is not None:
+            # Feedback re-ranking: Shortlist / Maybe / Skip labels change ranks.
+            try:
+                ml_service.rescore_workspace(workspace_id)
+            except (MLServiceError, RankerError, ValueError) as exc:
+                logger.warning("Re-rank after status change failed: %s", exc)
         effective = repo.get_effective_program(workspace_id, program_id)
         if effective is None:
             raise HTTPException(status_code=404, detail="Program is not part of this workspace")
         return effective
+
+    # ── ML scoring, risk and evaluation ──────────────────────────────
+
+    @app.post("/api/workspaces/{workspace_id}/rescore")
+    def rescore_workspace(
+        workspace_id: str, payload: RescoreRequest | None = None
+    ) -> dict[str, Any]:
+        workspace_or_404(workspace_id)
+        weights = payload.weights.model_dump() if payload and payload.weights else None
+        alpha = payload.feedback_alpha if payload else None
+        try:
+            return ml_service.rescore_workspace(
+                workspace_id, weights=weights, feedback_alpha=alpha
+            )
+        except MLServiceError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RankerError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @app.get("/api/workspaces/{workspace_id}/ml/summary")
+    def ml_summary(workspace_id: str) -> dict[str, Any]:
+        workspace_or_404(workspace_id)
+        return ml_service.summary(workspace_id)
+
+    @app.get("/api/workspaces/{workspace_id}/ml/evaluation")
+    def ml_evaluation(workspace_id: str) -> dict[str, Any]:
+        workspace_or_404(workspace_id)
+        return ml_service.evaluation()
+
+    @app.post("/api/workspaces/{workspace_id}/ml/confidence")
+    def ml_confidence(workspace_id: str) -> dict[str, Any]:
+        workspace_or_404(workspace_id)
+        return ml_service.rescore_confidence(workspace_id)
 
     return app
 
