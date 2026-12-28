@@ -33,7 +33,9 @@ class Settings(BaseSettings):
     # Search
     search_provider: Literal["tinyfish", "exa", "ddgs"] = "tinyfish"
     tinyfish_api_key: str = ""
+    tinyfish_search_url: str = "https://api.tinyfish.ai/v1/search"
     exa_api_key: str = ""
+    exa_search_url: str = "https://api.exa.ai/search"
 
     # Email (Slice 4)
     email_provider: Literal["smtp"] = "smtp"
@@ -48,9 +50,17 @@ class Settings(BaseSettings):
         "OmoweScholarshipBot/0.1 (+https://github.com/your-handle/omowe)"
     )
     scraper_max_concurrency: int = Field(default=4, ge=1, le=10)
-    scraper_timeout_seconds: int = Field(default=20, ge=5, le=60) 
-    
-    
+    scraper_timeout_seconds: int = Field(default=20, ge=5, le=60)
+    scraper_domain_delay_seconds: float = Field(default=1.5, ge=0.0, le=30.0)
+    scraper_allow_playwright: bool = False
+
+    # Agent pipeline
+    llm_timeout_seconds: int = Field(default=60, ge=5, le=180)
+    pipeline_search_results_per_query: int = Field(default=8, ge=1, le=20)
+    pipeline_max_retries: int = Field(default=2, ge=0, le=5)
+    pipeline_retry_backoff_seconds: float = Field(default=2.0, ge=0.0, le=30.0)
+    pipeline_search_concurrency: int = Field(default=2, ge=1, le=5)
+
     def active_llm_key_present(self) -> bool:
         keys = {
             "gemini": self.gemini_api_key,

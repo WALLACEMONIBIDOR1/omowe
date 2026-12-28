@@ -1,7 +1,27 @@
-.venv/
+# Secrets and local state
 .env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+*.pem
+*service-account*.json
+credentials*.json
+
+# Python
 __pycache__/
 *.py[cod]
-*.db
+.venv/
+venv/
 .pytest_cache/
-.playwright/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
