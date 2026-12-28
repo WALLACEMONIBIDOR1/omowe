@@ -1,0 +1,91 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # App
+    app_name: str = "Omowe"
+    app_env: Literal["development", "staging", "production"] = "development"
+    app_base_url: str = "http://localhost:8000"
+
+    # Database
+    database_url: str = "sqlite:///./omowe.db"
+
+    # LLM
+    llm_provider: Literal["gemini", "groq", "openrouter"] = "gemini"
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-4-hydrogen"
+    groq_api_key: str = ""
+    groq_model: str = "qwen/qwen3.8-27b"
+    openrouter_api_key: str = ""
+    openrouter_model: str = "openrouter/free"
+
+    # Search
+    search_provider: Literal["tinyfish", "exa", "ddgs"] = "tinyfish"
+    tinyfish_api_key: str = ""
+    exa_api_key: str = ""
+
+    # Email (Slice 4)
+    email_provider: Literal["smtp"] = "smtp"
+    email_from: str = ""
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+
+    # Scraper
+    scraper_user_agent: str = (
+        "OmoweScholarshipBot/0.1 (+https://github.com/your-handle/omowe)"
+    )
+    scraper_max_concurrency: int = Field(default=4, ge=1, le=10)
+    scraper_timeout_seconds: int = Field(default=20, ge=5, le=60) 
+    
+    
+    def active_llm_key_present(self) -> bool:
+        keys = {
+            "gemini": self.gemini_api_key,
+            "groq": self.groq_api_key,
+            "openrouter": self.openrouter_api_key,
+        }
+        return bool(keys[self.llm_provider].strip())
+
+    def active_search_key_present(self) -> bool:
+        if self.search_provider == "ddgs":
+            return True  # No API key required
+        keys = {
+            "tinyfish": self.tinyfish_api_key,
+            "exa": self.exa_api_key,
+        }
+        return bool(keys[self.search_provider].strip())
+
+    def status_summary(self) -> dict[str, object]:
+        return {
+            "app_name": self.app_name,
+            "app_env": self.app_env,
+            "database_backend": "postgres"
+            if self.database_url.startswith(("postgres://", "postgresql://"))
+            else "sqlite",
+            "llm_provider": self.llm_provider,
+            "llm_key_configured": self.active_llm_key_present(),
+            "search_provider": self.search_provider,
+            "search_key_configured": self.active_search_key_present(),
+            "email_provider": self.email_provider,
+            "email_configured": bool(
+                  self.email_from and self.smtp_user and self.smtp_password 
+             ),
+        }
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
