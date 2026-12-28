@@ -1,0 +1,200 @@
+"""Pydantic v2 contracts shared across the Omowe agent, DB and export layers."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from enum import StrEnum
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class FundingType(StrEnum):
+    FULL = "full"
+    PARTIAL = "partial"
+    SELF = "self"
+    UNSPECIFIED = "unspecified"
+
+
+class CycleStatus(StrEnum):
+    OPEN = "open"
+    CLOSING_SOON = "closing_soon"
+    CLOSED = "closed"
+    STALE = "stale"
+    UNKNOWN = "unknown"
+
+
+class ConfidenceLabel(StrEnum):
+    HIGH = "High Confidence"
+    VERIFY = "Verify Manually"
+    STALE = "Stale Cycle"
+
+
+class UserStatus(StrEnum):
+    SHORTLIST = "shortlist"
+    MAYBE = "maybe"
+    SKIP = "skip"
+    APPLIED = "applied"
+    SUBMITTED = "submitted"
+
+
+class RiskTier(StrEnum):
+    LOW = "Low"
+    MODERATE = "Moderate"
+    HIGH = "High"
+
+
+class ScrapeMode(StrEnum):
+    QUICK = "quick"
+    DEEP = "deep"
+
+
+class ScrapeJobStatus(StrEnum):
+    QUEUED = "queued"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    PARTIAL = "partial"
+    FAILED = "failed"
+
+
+class DigestFrequency(StrEnum):
+    DAILY = "daily"
+    BIDaily = "bidaily"  # noqa: N815 - literal value must stay "bidaily"
+    WEEKLY = "weekly"
+
+
+class ApplicantProfile(BaseModel):
+    """Structured constraints extracted from the Profiler Agent chat."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    choices: list[str] = Field(
+        default_factory=list, description="Preferred degree levels or fields"
+    )
+    gpa: float | None = Field(default=None, ge=0.0, le=5.0)
+    strengths: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    countries: list[str] = Field(default_factory=list)
+    funding_need: FundingType = FundingType.UNSPECIFIED
+    waivers: list[str] = Field(default_factory=list, description="Test waivers the user needs")
+    target_min: int = Field(default=3, ge=1)
+    target_max: int = Field(default=10, ge=1)
+
+    @field_validator("target_max")
+    @classmethod
+    def _max_not_below_min(cls, value: int, info: Any) -> int:
+        target_min = info.data.get("target_min")
+        if target_min is not None and value < target_min:
+            raise ValueError("target_max must be greater than or equal to target_min")
+        return value
+
+
+class DocsAndEssayItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    item: str
+    kind: Literal["document", "essay", "test", "other"] = "other"
+    required: bool = True
+    evidence_snippet: str = ""
+
+
+class ScoreBreakdown(BaseModel):
+    semantic_similarity: float = 0.0
+    gpa_margin: float = 0.0
+    funding_match: float = 0.0
+    country_match: float = 0.0
+    waiver_compatibility: float = 0.0
+    choice_tier: float = 0.0
+    final_score: float = 0.0
+    weights: dict[str, float] = Field(default_factory=dict)
+
+
+class ProgramRecord(BaseModel):
+    """A real, evidence-grounded scholarship / program record.
+
+    Deadlines are always kept apart: admission, funding and priority.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_url: str
+    canonical_url: str
+    institution: str
+    program_name: str
+    degree: str = "unspecified"
+    country: str = ""
+    funding_type: FundingType = FundingType.UNSPECIFIED
+    admission_deadline: date | None = None
+    funding_deadline: date | None = None
+    priority_deadline: date | None = None
+    cycle_status: CycleStatus = CycleStatus.UNKNOWN
+    docs_and_essays: list[DocsAndEssayItem] = Field(default_factory=list)
+    evidence_snippet: str = Field(min_length=1)
+    confidence_label: ConfidenceLabel = ConfidenceLabel.VERIFY
+    confidence_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    scraped_at: datetime = Field(default_factory=utcnow)
+    snapshot_hash: str = ""
+
+
+class ChangeEvent(BaseModel):
+    program_id: str
+    field_changed: str
+    old_value: str | None = None
+    new_value: str | None = None
+    detected_at: datetime = Field(default_factory=utcnow)
+
+
+class ScrapeJob(BaseModel):
+    id: str
+    workspace_id: str
+    mode: ScrapeMode
+    target_count: int
+    completed_count: int = 0
+    status: ScrapeJobStatus = ScrapeJobStatus.QUEUED
+    trace_log: list[dict[str, Any]] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class FetchedPage(BaseModel):
+    """Raw result of fetching one URL (HTML or PDF)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    final_url: str = ""
+    status_code: int | None = None
+    content_type: str = ""
+    is_pdf: bool = False
+    title: str = ""
+    site_name: str = ""
+    text: str = ""
+    fetched_at: datetime = Field(default_factory=utcnow)
+    robots_allowed: bool = True
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None and bool(self.text.strip())
+
+
+class SearchResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = ""
+    url: str
+    snippet: str = ""
+    provider: str = ""
+
+
+class ExtractionResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_url: str
+    record: ProgramRecord | None = None
+    evidence_verified: bool = False
+    rejected_deadlines: list[str] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)
