@@ -23,10 +23,13 @@ from app.schemas import (
     ProgramRecord,
 )
 
+<<<<<<< HEAD
 DOMAIN_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$", re.IGNORECASE)
 FILENAME_EXTENSIONS = (".pdf", ".html", ".htm", ".aspx", ".php", ".docx", ".doc", ".txt")
 TITLE_SEPARATORS = (" | ", " – ", " — ", " - ", ": ")
 
+=======
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
 MONTHS: dict[str, int] = {
     "january": 1, "jan": 1,
     "february": 2, "feb": 2,
@@ -125,7 +128,10 @@ COUNTRY_BY_TLD: dict[str, str] = {
     ".ac.nz": "New Zealand",
     ".ac.ie": "Ireland",
     ".edu.ca": "Canada",
+<<<<<<< HEAD
     ".ca": "Canada",
+=======
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
     ".ac.jp": "Japan",
     ".edu.sg": "Singapore",
     ".edu.hk": "Hong Kong",
@@ -258,6 +264,7 @@ def _host(url: str) -> str:
     return urlsplit(url).netloc.lower().split(":")[0].removeprefix("www.")
 
 
+<<<<<<< HEAD
 def is_weak_name(name: str) -> bool:
     """True for bare domains, URLs, and PDF/file names that are poor display names."""
     text = (name or "").strip()
@@ -300,6 +307,8 @@ def derive_name_hints(title: str, url: str) -> tuple[str | None, str | None]:
     return institution, program
 
 
+=======
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
 def _infer_institution(page: FetchedPage) -> str:
     if page.is_pdf:
         return _host(page.final_url or page.url)
@@ -451,6 +460,7 @@ def extract_record(
         label = ConfidenceLabel.VERIFY
 
     title_context = f"{page.title}\n{text[:5000]}"
+<<<<<<< HEAD
     program_name = _infer_program_name(page)
     if program_hint and (page.is_pdf or is_weak_name(program_name)):
         program_name = program_hint
@@ -464,6 +474,13 @@ def extract_record(
             institution = fallback
         elif fallback:
             institution = fallback
+=======
+    program_name = program_hint or _infer_program_name(page)
+    institution = institution_hint or _infer_institution(page)
+    if not institution_hint and institution.strip().lower() == program_name.strip().lower():
+        # Title has no institution part (for example a bare page title).
+        institution = _host(page.final_url or page.url)
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
     record = ProgramRecord(
         source_url=page.url,
         canonical_url="",  # filled by caller via canonicalize_url

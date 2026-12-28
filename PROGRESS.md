@@ -1,6 +1,10 @@
 PROGRESS.md — Omowe Build Tracker
 
+<<<<<<< HEAD
 Current Status: Slice 2 Complete (Agentic Intake, Async Queue & Live UI — Quick + Deep Modes)
+=======
+Current Status: Slice 1 Complete (Foundation, Database & Verified Scraper)
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
 
 Build Slices Checklist
 
@@ -133,6 +137,7 @@ Scraper & Extractor
 - extract_record(page, institution_hint=None, program_hint=None, country_hint=None, today=None) -> ExtractionResult
 - verify_evidence(snippet, text) checks whitespace-normalized verbatim match; enforce_evidence drops records with non-verbatim snippets
 
+<<<<<<< HEAD
 Slice 2 Completed Files
 
 agent/
@@ -162,6 +167,8 @@ Slice 2 API Additions
 - PATCH /api/workspaces/{id}/programs/{program_id} {user_status?, manual_overrides?}; unknown keys/dates/funding_type -> 422; None clears one override
 - Repository additions: get_latest_profile, list_scrape_jobs; _effective_dict includes scraped_values; update_workspace_program removes overrides set to None
 
+=======
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
 Slice 1 Verification Results (run 2026-12-28, SQLite ./omowe.db)
 - pytest -q: 11 passed
 - ruff check .: All checks passed
@@ -173,6 +180,7 @@ Slice 1 Verification Results (run 2026-12-28, SQLite ./omowe.db)
   5. csus.edu PDF — admission 2027-03-02, open, High Confidence
 - Every stored row has source_url, scraped_at, and evidence_snippet checked verbatim in fetched text.
 
+<<<<<<< HEAD
 Slice 2 Verification Results (run 2026-12-28, SQLite ./omowe.db, provider Groq + Exa)
 - ruff check .: All checks passed
 - pytest -q: 35 passed
@@ -192,3 +200,14 @@ Start Slice 3 — All 4 ML Modules & Evaluation Notebook.
 5. Wire ML scores, confidence badges, risk heatmap, and online re-ranking into app/main.py and app/ui_streamlit.py. Add tests inside tests/ only.
 6. Create notebooks/ml_evaluation.ipynb with CV metrics, confusion matrix, feature importances.
 Rules to keep: get_settings() only, no dummy data in app code/DB, keep agent/, ml/, exports/, db/ free of Streamlit imports, keep manual overrides and user_status intact, do not overwrite evidence-grounded deadlines with model output. Keep email code out until Slice 4 (Gmail SMTP only).
+=======
+Next Slice Instructions
+
+Start Slice 2 — Agentic Intake, Async Queue & Live UI.
+1. Build agent/profiler.py: multi-turn chat using the configured LLM (OpenAI-compatible/Gemini/Groq via app/config.py) that extracts a validated ApplicantProfile (choices, GPA, strengths/gaps, countries, funding_need, waivers, target_min, target_max). Keep LLM calls async and validate with Pydantic.
+2. Build agent/planner.py: expand queries by choice tier, country, funding, and target .edu / .ac.* / .gov / official foundation domains. Use agent/search.py only.
+3. Build agent/pipeline.py: unified runner. Quick Live Mode (3–10 programs) emits live trace callbacks; Deep Campaign Mode (11–150) persists scrape_jobs, processes batches with bounded per-domain concurrency, retries with backoff, and checkpoints per program in DB. Reuse Scraper and extractor.extract_record; fill canonical_url with canonicalize_url before upsert_program.
+4. Build app/main.py (REST + SSE) and app/ui_streamlit.py (chat, mode selector, live trace, editable st.data_editor with override locking and evidence panel).
+5. Add tests for profiler JSON extraction, job checkpointing, and workspace isolation through the pipeline.
+Note: Keep email code out until Slice 4 (Gmail SMTP only). Do not create dummy seed data.
+>>>>>>> freebuff/slice-1-scholarship-verification-plan

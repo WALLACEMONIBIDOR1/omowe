@@ -278,6 +278,7 @@ class Repository:
                 link.user_status = user_status.value
             if manual_overrides is not None:
                 if replace_overrides:
+<<<<<<< HEAD
                     link.manual_overrides_json = {
                         key: value for key, value in manual_overrides.items() if value is not None
                     }
@@ -288,6 +289,12 @@ class Repository:
                             merged.pop(key, None)
                         else:
                             merged[key] = value
+=======
+                    link.manual_overrides_json = dict(manual_overrides)
+                else:
+                    merged = dict(link.manual_overrides_json or {})
+                    merged.update(manual_overrides)
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
                     link.manual_overrides_json = merged
             if fit_score is not None:
                 link.fit_score = fit_score
@@ -322,6 +329,7 @@ class Repository:
                 return None
             return self._effective_dict(program, link)
 
+<<<<<<< HEAD
     def get_latest_profile(self, workspace_id: str) -> ApplicantProfileRow | None:
         with self._session_factory() as session:
             return session.scalar(
@@ -330,6 +338,8 @@ class Repository:
                 .order_by(ApplicantProfileRow.created_at.desc())
             )
 
+=======
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
     def list_workspace_programs(self, workspace_id: str) -> list[dict[str, Any]]:
         with self._session_factory() as session:
             rows = session.execute(
@@ -361,6 +371,7 @@ class Repository:
             "confidence_score": program.confidence_score,
             "scraped_at": program.scraped_at,
             "snapshot_hash": program.snapshot_hash,
+<<<<<<< HEAD
             "scraped_values": {
                 "institution": program.institution,
                 "program_name": program.program_name,
@@ -371,6 +382,8 @@ class Repository:
                 "funding_deadline": program.funding_deadline,
                 "priority_deadline": program.priority_deadline,
             },
+=======
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
             # Workspace-owned state
             "user_status": link.user_status,
             "manual_overrides": dict(link.manual_overrides_json or {}),
@@ -439,6 +452,7 @@ class Repository:
     def get_scrape_job(self, job_id: str) -> ScrapeJobRow | None:
         with self._session_factory() as session:
             return session.get(ScrapeJobRow, job_id)
+<<<<<<< HEAD
 
     def list_scrape_jobs(self, workspace_id: str, limit: int = 10) -> list[ScrapeJobRow]:
         with self._session_factory() as session:
@@ -450,3 +464,5 @@ class Repository:
                     .limit(limit)
                 )
             )
+=======
+>>>>>>> freebuff/slice-1-scholarship-verification-plan

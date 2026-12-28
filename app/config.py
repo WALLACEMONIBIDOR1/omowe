@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     scraper_domain_delay_seconds: float = Field(default=1.5, ge=0.0, le=30.0)
     scraper_allow_playwright: bool = False
 
+<<<<<<< HEAD
     # Agent pipeline
     llm_timeout_seconds: int = Field(default=60, ge=5, le=180)
     pipeline_search_results_per_query: int = Field(default=8, ge=1, le=20)
@@ -61,6 +62,8 @@ class Settings(BaseSettings):
     pipeline_retry_backoff_seconds: float = Field(default=2.0, ge=0.0, le=30.0)
     pipeline_search_concurrency: int = Field(default=2, ge=1, le=5)
 
+=======
+>>>>>>> freebuff/slice-1-scholarship-verification-plan
     def active_llm_key_present(self) -> bool:
         keys = {
             "gemini": self.gemini_api_key,
