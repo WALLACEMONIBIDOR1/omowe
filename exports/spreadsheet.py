@@ -380,6 +380,7 @@ def export_workspace_csv(repo: Repository, workspace_id: str) -> str:
 def _sheet_value(value: Any) -> str:
     return _csv_value(value)
 
+import json
 
 def sync_to_google_sheets(
     rows: list[dict[str, Any]],
@@ -392,11 +393,12 @@ def sync_to_google_sheets(
     """Push all four tabs to an existing Google Sheet (optional, OAuth-based)."""
     settings = settings or get_settings()
     target_id = (spreadsheet_id or settings.google_sheets_id).strip()
+    service_json = settings.google_service_account_json.strip()
     service_file = settings.google_service_account_file.strip()
-    if not service_file or not target_id:
+    if (not service_json and not service_file) or not target_id:
         raise SpreadsheetError(
-            "Google Sheets sync is not configured. Set GOOGLE_SERVICE_ACCOUNT_FILE "
-            "and GOOGLE_SHEETS_ID, or use the .xlsx / .csv download instead."
+            "Google Sheets sync is not configured. Set GOOGLE_SERVICE_ACCOUNT_JSON "
+            "(or GOOGLE_SERVICE_ACCOUNT_FILE) and GOOGLE_SHEETS_ID, or use the .xlsx / .csv download instead."
         )
     try:
         import gspread
@@ -407,7 +409,10 @@ def sync_to_google_sheets(
     generated_at = generated_at or datetime.now(UTC)
     matrices = _sheet_matrices(rows, change_events=change_events, generated_at=generated_at)
     try:
-        client = gspread.service_account(filename=service_file)
+        if service_json:
+            client = gspread.service_account_from_dict(json.loads(service_json))
+        else:
+            client = gspread.service_account(filename=service_file)
         workbook = client.open_by_key(target_id)
     except Exception as exc:
         raise SpreadsheetError(f"Google Sheets connection failed: {exc}") from exc

@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     # Optional Google Sheets sync
     google_service_account_file: str = ""
     google_sheets_id: str = ""
-
+    google_service_account_json: str = ""
     # Scraper
     scraper_user_agent: str = (
         "OmoweScholarshipBot/0.1 (+https://github.com/your-handle/omowe)"
@@ -102,7 +102,8 @@ class Settings(BaseSettings):
 
     def google_sheets_configured(self) -> bool:
         return bool(
-            self.google_service_account_file.strip() and self.google_sheets_id.strip()
+            (self.google_service_account_json.strip() or self.google_service_account_file.strip())
+            and self.google_sheets_id.strip()
         )
 
     def status_summary(self) -> dict[str, object]:
